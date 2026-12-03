@@ -1106,6 +1106,9 @@ async def chat_completion(
     model_id = form_data.get('model', None)
     request.state.model_id = model_id
     tasks = form_data.pop('background_tasks', None)
+    # Garnet-specific field; popped here to avoid Pydantic validation errors,
+    # re-injected after process_chat_payload before the proxy call
+    _privacy_proxy = form_data.pop('privacy_proxy', True)
 
     from open_webui.utils.terminals import get_folder_terminal_defaults, initialize_terminal_directory
 
@@ -1693,6 +1696,8 @@ async def chat_completion(
                 if paused:
                     return {'status': True, 'chat_id': metadata.get('chat_id'), 'paused': True}
 
+                # garnet: inject privacy_proxy flag popped above so the proxy receives it
+                form_data['privacy_proxy'] = _privacy_proxy
                 response = await chat_completion_handler(request, form_data, user)
 
                 if isinstance(response, Response) and response.status_code >= 400:
