@@ -7,7 +7,8 @@ export const uploadFile = async (
 	metadata?: object | null,
 	process?: boolean | null,
 	stream: boolean = true,
-	onUploaded?: (uploadedFile: { id: string }) => void
+	onUploaded?: (uploadedFile: { id: string }) => void,
+	privacyEnabled: boolean = true
 ) => {
 	const data = new FormData();
 	data.append('file', file);
@@ -26,7 +27,8 @@ export const uploadFile = async (
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
-			authorization: `Bearer ${token}`
+			authorization: `Bearer ${token}`,
+			'x-garnet-privacy': String(privacyEnabled)
 		},
 		body: data
 	})

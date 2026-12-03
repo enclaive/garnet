@@ -58,8 +58,11 @@
 		showFileNavPath,
 		showFileNavDir,
 		chatRequestQueues,
-		desktopEvent
+		desktopEvent,
+		privacyProxy
 	} from '$lib/stores';
+	import { analyzeMessageEntities } from '$lib/apis/privacy';
+	import type { EntitySpan } from '$lib/apis/privacy';
 	import { refreshChatList, refreshFolderChatLists, setChatTitle } from '$lib/stores/chatList';
 	import { updateFolderById } from '$lib/apis/folders';
 	import {
@@ -2456,7 +2459,7 @@
 
 			// Upload file to server
 			console.log('Uploading file to server...');
-			const uploadedFile = await uploadFile(localStorage.token, file, metadata);
+			const uploadedFile = await uploadFile(localStorage.token, file, metadata, undefined, true, undefined, get(privacyProxy));
 
 			if (!uploadedFile) {
 				throw new Error('Server returned null response for file upload');
@@ -5177,6 +5180,7 @@
 				...(regenerationPrompt ? { regeneration_prompt: regenerationPrompt } : {}),
 				...(regenerationMessageId ? { regeneration_message_id: regenerationMessageId } : {}),
 				...(continueResponse ? { assistant_message_id: responseMessageId } : {}),
+				privacy_proxy: get(privacyProxy),
 
 				background_tasks: {
 					...(!$temporaryChat &&
