@@ -88,14 +88,11 @@
 						>
 							<img
 								src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id}&lang=${$i18n.language}`}
-								class=" size-[2.7rem] rounded-full"
-								alt=""
+								class=" size-[2.7rem] rounded-full border-[1px] border-gray-100 dark:border-none object-contain"
+								alt="logo"
 								draggable="false"
 								on:error={(e) => {
-									// LICENSE covers this Open WebUI fallback logo.
-									// Do not alter, remove, obscure, or replace it except as LICENSE permits:
-									// https://docs.openwebui.com/license.
-									e.currentTarget.src = '/favicon.png';
+									e.currentTarget.src = `${WEBUI_BASE_URL}/static/garnet-logo.png`;
 								}}
 							/>
 						</Tooltip>

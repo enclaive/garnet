@@ -7,6 +7,8 @@
 		chatId,
 		config,
 		mobile,
+		models,
+		privacyProxy,
 		selectedFolder,
 		selectedTerminalId,
 		showSidebar,
@@ -14,6 +16,7 @@
 		temporaryChat,
 		user
 	} from '$lib/stores';
+	import { queryExpand } from '$lib/stores/garnet';
 
 	import { slide } from 'svelte/transition';
 
@@ -37,6 +40,7 @@
 	const i18n: any = getContext('i18n');
 
 	export let initNewChat: Function;
+	export let selectedModels: string[] = [];
 	export let onTemporaryChange: ((value: boolean) => void) | null = null;
 	export let liveParticipants: { id: string; name: string }[] = [];
 	export let scrollTop = 0;
@@ -54,6 +58,14 @@
 	$: tabBarActions = renderTabBarActions;
 	export let onSaveTempChat: () => {};
 	export let deleteChatHandler: (id: string) => void;
+
+	$: activeModel = $models.find((m) => m.id === selectedModels[0]);
+	$: forcedPrivacy =
+		activeModel?.owned_by === 'ollama' ||
+		activeModel?.info?.meta?.capabilities?.privacy_enforce === true;
+	$: if (forcedPrivacy) {
+		$privacyProxy = true;
+	}
 
 	let closedBannerIds = [];
 
@@ -229,6 +241,35 @@
 
 				<div class="lg:mr-1 flex flex-none items-center gap-2 self-center">
 					<!-- <div class="md:hidden flex self-center w-[0.0625rem] h-5 mx-2 bg-gray-300 dark:bg-stone-700" /> -->
+
+					{#if activeModel?.owned_by !== 'ollama'}
+						<Tooltip content={forcedPrivacy ? $i18n.t('Privacy enforced by this model') : ''}>
+							<button
+								class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition shrink-0
+									{$privacyProxy
+										? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
+										: 'bg-gray-500/20 text-gray-400 hover:bg-gray-500/30'}
+									{forcedPrivacy ? 'opacity-75 cursor-not-allowed' : ''}"
+								disabled={forcedPrivacy}
+								on:click={() => {
+									if (!forcedPrivacy) $privacyProxy = !$privacyProxy;
+								}}
+							>
+								<span class="text-[11px]">private{forcedPrivacy ? ' 🔒' : ''}</span>
+								<span
+									class="relative inline-flex h-4 w-7 items-center rounded-full transition-colors {$privacyProxy
+										? 'bg-emerald-500'
+										: 'bg-gray-500'}"
+								>
+									<span
+										class="inline-block h-3 w-3 transform rounded-full bg-white transition-transform {$privacyProxy
+											? 'translate-x-3.5'
+											: 'translate-x-0.5'}"
+									/>
+								</span>
+							</button>
+						</Tooltip>
+					{/if}
 
 					{#if !tabbed}{@render renderChatActions()}{/if}
 
