@@ -1240,7 +1240,7 @@
 									</Tooltip>
 								{/if}
 
-								{#if Object.keys(message.usage ?? {}).some((key) => key !== 'incomplete') && $visibleControls['chat.usage']}
+								{#if (Object.keys(message.usage ?? {}).some((key) => key !== 'incomplete') && $visibleControls['chat.usage']) || message.pseudonymized_prompt}
 									{@const usage = JSON.stringify(message.usage, null, 2)
 										.replace(/"([^(")"]+)":/g, '$1:')
 										.slice(1, -1)
@@ -1256,7 +1256,7 @@
 										.join('\n')}
 									<span id="usage-{message.id}" hidden>{usage}</span>
 									<Tooltip
-										content={`<pre>${sanitizeResponseContent(usage)}</pre>`}
+										content={`${message.pseudonymized_prompt ? `<pre style="font-family:monospace;font-size:11px;margin-bottom:6px;color:#86efac;">${sanitizeResponseContent(message.pseudonymized_prompt)}</pre>` : ''}${usage ? `<pre>${sanitizeResponseContent(usage)}</pre>` : ''}`}
 										allowHTML={true}
 										placement="bottom"
 									>
