@@ -7,7 +7,8 @@ RUN apt-get update && \
       openssl libssl3 \
       libcap2 \
       libsystemd0 \
-      libudev1 && \
+      libudev1 \
+      libzstd1 && \
     apt-get install -y --no-install-recommends tesseract-ocr && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir wheel==0.46.2 "jaraco.context>=6.1.0" && \
