@@ -20,7 +20,14 @@
 	export let disabled = false;
 
 	export let showSetDefault = true;
+	export let multipleEnabled = true;
+	export let onModelSelect: (models: string[]) => void = () => {};
+	export let className = undefined;
+	export let triggerClassName = 'text-lg';
+	export let placement: 'top' | 'bottom' | 'auto' = 'bottom';
+	export let align: 'start' | 'end' = 'start';
 
+	let selector;
 	let compareModels = false;
 	$: selectedModelIdx = selectedModels.length <= 1 ? 0 : selectedModels.length - 1;
 
