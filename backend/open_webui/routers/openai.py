@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import re
 import time
 from typing import Optional
@@ -28,6 +29,7 @@ from open_webui.env import (
     BYPASS_MODEL_ACCESS_CONTROL,
     ENABLE_FORWARD_USER_INFO_HEADERS,
     ENABLE_OPENAI_API_PASSTHROUGH,
+    FORWARD_SESSION_INFO_HEADER_CHAT_ID,
     MODELS_CACHE_TTL,
     REDIS_KEY_PREFIX,
 )
@@ -42,7 +44,7 @@ from open_webui.models.users import UserModel
 from open_webui.utils.access_control import check_model_access, has_connection_access, has_permission
 from open_webui.utils.anthropic import ANTHROPIC_VERSION, get_anthropic_models, is_anthropic_url
 from open_webui.utils.auth import get_admin_user, get_verified_user
-from open_webui.utils.headers import bearer_auth_header, get_headers_and_cookies, include_user_info_headers
+from open_webui.utils.headers import bearer_auth_header, get_custom_headers, get_headers_and_cookies, include_user_info_headers
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import convert_logit_bias_input_to_json, get_provider_function, merge_tool_call_batches
 from open_webui.utils.model_ids import strip_provider_model_prefix
@@ -149,9 +151,123 @@ def openai_reasoning_model_handler(payload):
     return payload
 
 
+##########################################
+#
+# Garnet: shadow get_headers_and_cookies to forward privacy headers to proxy
+#
+##########################################
+
+async def get_headers_and_cookies(
+    request: Request,
+    url,
+    key=None,
+    config=None,
+    metadata: dict | None = None,
+    user: UserModel = None,
+):
+    # garnet: shadows utils.headers.get_headers_and_cookies to forward
+    # x-garnet-entities / x-garnet-queryexpand / x-openai-base-url to the proxy.
+    cookies = {}
+    headers = {
+        'Content-Type': 'application/json',
+        **(
+            {
+                'HTTP-Referer': 'https://openwebui.com/',
+                'X-Title': 'Open WebUI',
+            }
+            if 'openrouter.ai' in url
+            else {}
+        ),
+    }
+
+    if ENABLE_FORWARD_USER_INFO_HEADERS and user:
+        headers = include_user_info_headers(headers, user)
+        if metadata and metadata.get('chat_id'):
+            headers[FORWARD_SESSION_INFO_HEADER_CHAT_ID] = metadata.get('chat_id')
+
+    token = None
+    auth_type = config.get('auth_type') if config else None
+
+    if auth_type == 'bearer' or auth_type is None:
+        token = f'{key}'
+    elif auth_type == 'none':
+        token = None
+    elif auth_type == 'session':
+        cookies = request.cookies
+        token = request.state.token.credentials
+    elif auth_type == 'system_oauth':
+        cookies = request.cookies
+
+        oauth_token = None
+        try:
+            if request.cookies.get('oauth_session_id', None):
+                oauth_token = await request.app.state.oauth_manager.get_oauth_token(
+                    user.id,
+                    request.cookies.get('oauth_session_id', None),
+                )
+        except Exception as e:
+            log.error(f'Error getting OAuth token: {e}')
+
+        if oauth_token:
+            token = f'{oauth_token.get("access_token", "")}'
+
+    elif auth_type in ('azure_ad', 'microsoft_entra_id'):
+        token = get_microsoft_entra_id_access_token()
+
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+
+    if config and config.get('headers') and isinstance(config.get('headers'), dict):
+        custom_headers = await get_custom_headers(config.get('headers'), user, metadata, request=request)
+        headers.update(custom_headers)
+
+    garnet_entities = request.headers.get('x-garnet-entities', '')
+    if garnet_entities:
+        headers['x-garnet-entities'] = garnet_entities
+    headers['x-garnet-queryexpand'] = request.headers.get('x-garnet-queryexpand', 'false')
+    openai_base_url = request.headers.get('x-openai-base-url', '')
+    if openai_base_url:
+        headers['x-openai-base-url'] = openai_base_url
+
+    return headers, cookies
+
+
+def get_microsoft_entra_id_access_token():
+    """Azure OpenAI Entra ID access token via DefaultAzureCredential."""
+    try:
+        from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+        token_provider = get_bearer_token_provider(
+            DefaultAzureCredential(), 'https://cognitiveservices.azure.com/.default'
+        )
+        return token_provider()
+    except Exception as e:
+        log.error(f'Error getting Microsoft Entra ID access token: {e}')
+        return None
+
+
 # API routes
 
 router = APIRouter()
+
+
+@router.post('/privacy/analyze')
+async def analyze_privacy(request: Request, user=Depends(get_verified_user)):
+    """Passthrough to privacy proxy /analyze endpoint."""
+    try:
+        body = await request.json()
+        proxy_base = os.environ.get("OPENAI_API_BASE_URL", "http://privacy-proxy:8080/openai").removesuffix("/openai").rstrip("/")
+        analyze_url = f"{proxy_base}/analyze"
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                analyze_url,
+                json=body,
+                timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
+                response_data = await resp.json()
+                return JSONResponse(status_code=resp.status, content=response_data)
+    except Exception as e:
+        log.exception(f"Privacy proxy error: {e}")
+        raise HTTPException(status_code=500, detail='Privacy proxy service error')
 
 LLAMACPP_LOADED_STATES = {'loaded', 'sleeping'}
 LLAMACPP_UNLOADED_STATES = {'loading', 'unloaded'}
