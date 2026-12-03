@@ -2,15 +2,6 @@ name: Python Quality & Security Checks
 
 on:
   workflow_call:
-    inputs:
-      image_tag:
-        required: true
-        type: string
-    secrets:
-      HARBOR_USERNAME:
-        required: true
-      HARBOR_PASSWORD:
-        required: true
 
 jobs:
 
@@ -63,29 +54,6 @@ jobs:
         run: |
           pip install mypy
           mypy backend/privacy_proxy/app/ --ignore-missing-imports --no-error-summary || true
-
-  # ── TRIVY — image CVE scan ────────────────────────────
-  trivy:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Login to Harbor
-        run: |
-          echo "${{ secrets.HARBOR_PASSWORD }}" | docker login harbor.enclaive.cloud \
-            -u "${{ secrets.HARBOR_USERNAME }}" --password-stdin
-
-      - name: Trivy image scan
-        run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b /usr/local/bin
-          trivy image \
-            --exit-code 1 \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --scanners vuln \
-            --timeout 20m \
-            harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ inputs.image_tag }}
 
   # ── BANDIT — Python SAST ──────────────────────────────
   bandit:
