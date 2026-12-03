@@ -546,7 +546,9 @@ async def proxy(request: Request, path: str):
                     else:
                         out.append(block)
                 return out
-            body["input"] = [{**m, "content": _remap_content(m.get("content", ""))} for m in msgs if m.get("role") != "system"]
+            # ponytail: Responses API rejects null content (Chat Completions tolerated it).
+            # v0.13.4's OWU emits null for assistant turns with tool_calls / placeholder slots.
+            body["input"] = [{**m, "content": _remap_content(m.get("content") or "")} for m in msgs if m.get("role") != "system"]
             body.pop("max_completion_tokens", None)
             if "max_tokens" in body:
                 body["max_output_tokens"] = body.pop("max_tokens")
