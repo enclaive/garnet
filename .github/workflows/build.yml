@@ -4,14 +4,13 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - enclaivev*
+      - v*
     branches:
       - deploy/staging
       - deploy/prod
       - garnet-privacy-proxy
       - demo1
       - demo1upgrade
-      - feat/**
   pull_request:
     branches:
       - garnet-privacy-proxy
@@ -35,7 +34,7 @@ jobs:
       - name: Get version
         id: get_version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/enclaivev* ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
           else
             echo "version=$(cat version/VERSION).nightly" >> $GITHUB_OUTPUT
@@ -51,7 +50,7 @@ jobs:
           case "${GITHUB_REF}" in
             refs/heads/deploy/staging) NAME=staging ;;
             refs/heads/deploy/prod)    NAME=prod    ;;
-            refs/tags/enclaivev*)      NAME=latest  ;;
+            refs/tags/v*)              NAME=latest  ;;
             *)                         NAME="${FALLBACK}" ;;
           esac
           echo "name=${NAME}" >> $GITHUB_OUTPUT
@@ -61,7 +60,7 @@ jobs:
       - name: Check changed files
         id: changes
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${GITHUB_REF}" == refs/tags/* ]]; then
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "proxy=true" >> $GITHUB_OUTPUT
             echo "webui=true" >> $GITHUB_OUTPUT
           else
