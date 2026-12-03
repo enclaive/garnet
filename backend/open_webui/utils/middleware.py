@@ -4763,6 +4763,9 @@ async def streaming_chat_response_handler(response, ctx):
                 else:
                     reasoning_tags = DEFAULT_REASONING_TAGS
 
+            pseudonymized_prompt = None
+            garnet_breakdown = {}
+
             try:
                 # deltas of a continued reply assume the client already holds the prior output
                 if prior_output:
@@ -4942,6 +4945,16 @@ async def streaming_chat_response_handler(response, ctx):
 
                         try:
                             data = JSONCodec.loads(data)
+
+                            if isinstance(data, dict):
+                                if 'pseudonymized_prompt' in data:
+                                    pseudonymized_prompt = data['pseudonymized_prompt']
+                                if 'garnet_breakdown' in data:
+                                    garnet_breakdown = data['garnet_breakdown']
+                                if pseudonymized_prompt and 'pseudonymized_prompt' in data:
+                                    await event_emitter(
+                                        {'type': 'chat:completion', 'data': {'pseudonymized_prompt': pseudonymized_prompt}}
+                                    )
 
                             if filter_functions:
                                 data, _ = await process_filter_functions(
@@ -5625,12 +5638,22 @@ async def streaming_chat_response_handler(response, ctx):
                                 pass
                             else:
                                 log.debug('Error: %s', e)
+                                log.warning(f"[GARNET] SSE parse skipped: {e} | raw={line[:120]!r}")
                                 stream_size = 0
                                 continue
                         finally:
                             if not stream_size or not request.app.state.redis:
                                 await save_current_response_stream()
                     await flush_pending_delta_data()
+
+                    if pseudonymized_prompt:
+                        await event_emitter(
+                            {'type': 'chat:completion', 'data': {'pseudonymized_prompt': pseudonymized_prompt}}
+                        )
+                    if garnet_breakdown:
+                        await event_emitter(
+                            {'type': 'chat:completion', 'data': {'garnet_breakdown': garnet_breakdown}}
+                        )
 
                     if output:
                         # Clean up the last message item
