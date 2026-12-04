@@ -1425,7 +1425,9 @@ async def generate_anthropic_messages(
         raise HTTPException(status_code=503, detail=ERROR_MESSAGES.OLLAMA_API_DISABLED)
 
     payload = {**form_data}
-    payload.pop('privacy_proxy', None)  # garnet: strip before forwarding to Ollama
+    # garnet: do NOT strip privacy_proxy. OLLAMA_BASE_URL points at the privacy-proxy,
+    # which reads this flag to decide pseudonymization, then strips before upstream.
+    # Stripping here breaks the privacy toggle (proxy defaults to enabled=True).
     model_id = payload.get('model', '')
     request.state.model_id = model_id
 

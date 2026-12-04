@@ -123,7 +123,11 @@ if WEBSOCKET_MANAGER == 'redis':
         async_mode='asgi',
         json=SOCKETIO_JSON,
         serializer=JSONOnlyPacket,
-        transports=(['websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling']),
+        # ponytail: accept polling AND websocket. v0.13.4 default was websocket-only, but
+        # SSH tunnels / corporate proxies drop WebSocket upgrades silently → zero events
+        # delivered. Polling works through any HTTP path; allow_upgrades keeps the fast
+        # websocket path when it does work.
+        transports=['polling', 'websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling'],
         allow_upgrades=ENABLE_WEBSOCKET_SUPPORT,
         always_connect=True,
         client_manager=redis_manager,
@@ -139,7 +143,8 @@ else:
         async_mode='asgi',
         json=SOCKETIO_JSON,
         serializer=JSONOnlyPacket,
-        transports=(['websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling']),
+        # ponytail: same as redis path above — polling fallback for restrictive networks.
+        transports=['polling', 'websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling'],
         allow_upgrades=ENABLE_WEBSOCKET_SUPPORT,
         always_connect=True,
         logger=WEBSOCKET_SERVER_LOGGING,

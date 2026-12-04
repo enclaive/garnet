@@ -246,9 +246,11 @@ def detect_internal_type(content: str) -> str:
 #         return []
 
 async def stream_with_depseudo(response_stream, mapping, pseudonymized_prompt, session_id, url, model, file_entity_count=0, garnet_breakdown=None, variants=None, t0=None, laya_selected_model=None):
-    yield orjson.dumps({
-        "type": "pseudonymized_prompt",
-        "content": pseudonymized_prompt or "",
+    # ponytail: v0.13.4 middleware skips any SSE line without `data:` prefix. Our
+    # synthetic garnet metadata chunk (type=pseudonymized_prompt) previously went
+    # through raw — v0.13.3 was lenient, v0.13.4 drops it → no i-button, no entity UI.
+    yield b"data: " + orjson.dumps({
+        "pseudonymized_prompt": pseudonymized_prompt or "",
         "file_entity_count": file_entity_count,
         "garnet_breakdown": garnet_breakdown or {},
         "query_variants": variants or [],
@@ -546,9 +548,15 @@ async def proxy(request: Request, path: str):
                     else:
                         out.append(block)
                 return out
-            # ponytail: Responses API rejects null content (Chat Completions tolerated it).
-            # v0.13.4's OWU emits null for assistant turns with tool_calls / placeholder slots.
-            body["input"] = [{**m, "content": _remap_content(m.get("content") or "")} for m in msgs if m.get("role") != "system"]
+            # ponytail: Responses API only accepts roles {user, assistant, system, developer}.
+            # Drop 'tool' role messages (RAG/memory results) — losing tool context but keeping chat alive.
+            # Also strip Chat-Completions-only fields (tool_calls, tool_call_id, name, function_call)
+            # and coerce null content → "" (Responses rejects null; CC tolerated).
+            _allowed_roles = {"user", "assistant", "developer"}
+            body["input"] = [
+                {"role": m.get("role"), "content": _remap_content(m.get("content") or "")}
+                for m in msgs if m.get("role") in _allowed_roles
+            ]
             body.pop("max_completion_tokens", None)
             if "max_tokens" in body:
                 body["max_output_tokens"] = body.pop("max_tokens")

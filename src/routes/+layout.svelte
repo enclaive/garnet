@@ -178,7 +178,10 @@
 			reconnectionDelayMax: 5000,
 			randomizationFactor: 0.5,
 			path: '/ws/socket.io',
-			transports: enableWebsocket ? ['websocket'] : ['polling', 'websocket'],
+			// ponytail: SSH tunnels / corporate proxies silently drop WebSocket upgrades.
+			// Without polling fallback the socket dies → no chat:completion events → no
+			// response renders. Always allow polling fallback (socket.io's own default).
+			transports: ['polling', 'websocket'],
 			auth: (cb) => cb({ token: localStorage.token })
 		});
 		await socket.set(_socket);

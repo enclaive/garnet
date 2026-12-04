@@ -1589,7 +1589,10 @@ async def generate_chat_completion(
 
     payload = {**form_data}
     metadata = payload.pop('metadata', None)
-    payload.pop('privacy_proxy', None)  # garnet: strip before forwarding to OpenAI
+    # garnet: do NOT strip privacy_proxy here. The target is the privacy-proxy
+    # (OPENAI_API_BASE_URL points at it), which reads this flag to decide whether to
+    # pseudonymize, then strips it itself before forwarding upstream to OpenAI.
+    # Stripping here = proxy defaults to privacy_enabled=True = toggle silently broken.
 
     model_id = form_data.get('model')
     model_info = await Models.get_model_by_id(model_id)

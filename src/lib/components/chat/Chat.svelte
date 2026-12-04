@@ -4083,6 +4083,12 @@
 					query_variants: queryVariants
 				};
 			}
+			// ponytail: ResponseMessage's i-button reads message.pseudonymized_prompt on
+			// the assistant turn (not the parent user msg). Mirror it here so the hover
+			// tooltip ("what was sent to LLM") appears.
+			if (pseudonymized_prompt) {
+				message.pseudonymized_prompt = pseudonymized_prompt;
+			}
 		}
 
 		history.messages[message.id] = message;
@@ -4222,6 +4228,87 @@
 			return { status: 'rejected' as const };
 		} finally {
 			processing = '';
+		}
+
+		// garnet: real-time entity scanning animation on the rendered user bubble.
+		// Lost in the v0.13.3→v0.13.4 --theirs merge; restored from commit 49639f8d0.
+		// Shows colored entity-type labels sweeping across the prompt before send,
+		// so the user visually sees what Garnet detected. Speed from screeningSpeed slider.
+		try {
+			const _selectedModel = $models.find((m) => m.id === selectedModels[0]);
+			const _isOllama = _selectedModel?.owned_by === 'ollama';
+			if ($privacyProxy && !_isOllama && typeof inputContent === 'string' && inputContent) {
+				const entities = await analyzeMessageEntities(localStorage.token, inputContent);
+				const garnetToggles = JSON.parse(localStorage.getItem('garnet_entity_toggles') || '{}');
+				const filteredEntities = entities
+					? entities.filter((e) => {
+							const t = e.type ?? e.entity_type;
+							return garnetToggles[t] !== false;
+						})
+					: [];
+				if (filteredEntities.length > 0) {
+					const bubble = document.getElementById(`message-${userMessageId}`);
+					if (bubble) {
+						const contentBox = bubble.querySelector('.rounded-3xl') ?? bubble;
+						const style = document.createElement('style');
+						style.textContent = '@keyframes garnet-blink { 50% { opacity: 0; } }';
+						bubble.appendChild(style);
+						const originalParagraphs = Array.from(bubble.querySelectorAll('p'));
+						originalParagraphs.forEach((p) => { (p as HTMLElement).style.display = 'none'; });
+						const animOverlay = document.createElement('div');
+						animOverlay.style.cssText =
+							'position:relative;top:0;margin:0;padding:0;width:100%;line-height:1.5;white-space:pre-wrap;word-break:break-word';
+						contentBox.appendChild(animOverlay);
+						const tokens = inputContent.split(/(\s+)/);
+						let pos = 0;
+						const marked = tokens.map((token) => {
+							const start = pos; const end = pos + token.length; pos = end;
+							const entity = filteredEntities.find((e) => start < e.end && end > e.start);
+							return { token, entity };
+						});
+						const screeningSpeed = parseInt(
+							localStorage.getItem('garnet_screening_speed') || '2000'
+						);
+						const delay = Math.max(1, Math.floor(screeningSpeed / Math.max(marked.length, 1)));
+						const colorFor = (t: string) =>
+							t === 'PERSON' ? '#3b82f6'
+							: t === 'EMAIL_ADDRESS' ? '#ef4444'
+							: t === 'ORGANIZATION' ? '#22c55e'
+							: t === 'LOCATION' ? '#a855f7'
+							: t === 'PHONE_NUMBER' ? '#f97316'
+							: t === 'IBAN_CODE' ? '#eab308'
+							: t === 'ID' ? '#ec4899'
+							: '#f59e0b';
+						for (let i = 0; i <= marked.length; i++) {
+							const labeled = new Set<string>();
+							animOverlay.innerHTML = marked.map((t, j) => {
+								const clean = t.token.replace(/\*\*/g, '').replace(/\*/g, '');
+								if (j < i) {
+									if (t.entity) {
+										const key = `${t.entity.start}-${t.entity.end}`;
+										const et = (t.entity as any).type ?? (t.entity as any).entity_type;
+										const col = colorFor(et);
+										if (labeled.has(key)) return `<span style="color:${col}"></span>`;
+										labeled.add(key);
+										return `<span style="position:relative;display:inline;cursor:pointer" onmouseenter="this.lastChild.style.display='block'" onmouseleave="this.lastChild.style.display='none'"><span style="color:${col}">${et}</span><span style="display:none;position:absolute;bottom:100%;left:0;background:#1a1a1a;color:white;font-size:11px;padding:2px 6px;border-radius:4px;white-space:nowrap;z-index:9999;pointer-events:none">${et}</span></span>`;
+									}
+									return `<span>${clean}</span>`;
+								} else if (j === i) {
+									return `<span style="border-left:2px solid white;animation:garnet-blink 0.8s infinite"></span>${clean}`;
+								}
+								return `<span style="opacity:0.4">${clean}</span>`;
+							}).join('');
+							await new Promise((r) => setTimeout(r, delay));
+						}
+						await new Promise((r) => setTimeout(r, 2000));
+						animOverlay.remove();
+						originalParagraphs.forEach((p) => { (p as HTMLElement).style.display = ''; });
+						style.remove();
+					}
+				}
+			}
+		} catch (e) {
+			console.warn('garnet scan animation failed', e);
 		}
 
 		return await sendMessage(history, userMessageId, {
