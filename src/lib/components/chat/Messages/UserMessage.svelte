@@ -1,5 +1,9 @@
 <script lang="ts">
-	import dayjs from 'dayjs';
+	import { commentSurface, contentHash } from '$lib/components/comments/anchors';
+	import EditPencilIcon from '$lib/components/layout/Sidebar/icons/EditPencil.svelte';
+	import CopyIcon from '$lib/components/layout/Sidebar/icons/Copy.svelte';
+	import TrashIcon from '$lib/components/layout/Sidebar/icons/Trash.svelte';
+	import ChevronRightIcon from '$lib/components/layout/Sidebar/icons/ChevronRight.svelte';
 	import { toast } from 'svelte-sonner';
 	import { tick, getContext, onMount } from 'svelte';
 
@@ -7,22 +11,26 @@
 	import { user as _user } from '$lib/stores';
 	import {
 		copyToClipboard as _copyToClipboard,
-		formatDate,
 		formatMessageTimestamp,
 		formatMessageTimestampFull,
-		isRasterImageContentType
+		isRasterImageContentType,
+		isInternalMessage
 	} from '$lib/utils';
 	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 	import equal from 'fast-deep-equal';
 
 	import Name from './Name.svelte';
+	import ContextCompactionLabel from './ContextCompactionLabel.svelte';
 	import ProfileImage from './ProfileImage.svelte';
+	import ProfilePreview from '$lib/components/channel/Messages/Message/ProfilePreview.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Markdown from './Markdown.svelte';
 	import Image from '$lib/components/common/Image.svelte';
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import SubagentResultRow from './SubagentResultRow.svelte';
+	import ChatMessageRow from './ChatMessageRow.svelte';
+	import TimerRow from './TimerRow.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 
 	const { models } = getChatContext();
@@ -54,6 +62,7 @@
 	$: chatBubble = compactPreview || ($settings?.chatBubble ?? true);
 
 	let showDeleteConfirm = false;
+
 	$: garnetTooltipHtml = (() => {
 		const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 		let html = '';
@@ -74,6 +83,7 @@
 	let editedFiles = [];
 
 	let messageEditTextAreaElement: HTMLTextAreaElement;
+	let editButtonElement: HTMLButtonElement;
 	let editScrollContainer: HTMLDivElement;
 
 	let message = structuredClone(history.messages[messageId]);
@@ -88,7 +98,6 @@
 					: null;
 	$: isOwn = Boolean($_user?.id && authorId === $_user.id);
 	$: authorName = author?.name || $i18n.t('Unknown User');
-	let timerExpanded = false;
 	$: if (history.messages) {
 		const source = history.messages[messageId];
 		if (source) {
@@ -99,7 +108,6 @@
 			}
 		}
 	}
-
 	const copyToClipboard = async (text) => {
 		const res = await _copyToClipboard(text);
 		if (res) {
@@ -110,7 +118,7 @@
 	const editMessageHandler = async () => {
 		edit = true;
 		editedContent = message?.content ?? '';
-		editedFiles = message.files;
+		editedFiles = [...(message.files ?? [])];
 
 		await tick();
 
@@ -139,10 +147,13 @@
 		editedFiles = [];
 	};
 
-	const cancelEditMessage = () => {
+	const cancelEditMessage = async () => {
 		edit = false;
 		editedContent = '';
 		editedFiles = [];
+
+		await tick();
+		editButtonElement?.focus();
 	};
 
 	const deleteMessageHandler = async () => {
@@ -163,12 +174,16 @@
 />
 
 <div
-	class=" flex w-full user-message group"
+	class="flex w-full user-message group {!isOwn && !message?.meta?.internal
+		? compactPreview
+			? 'my-2'
+			: 'mb-2'
+		: ''}"
 	dir={$settings.chatDirection}
 	id="message-{message.id}"
 	style="scroll-margin-top: 3rem;"
 >
-	{#if !compactPreview && (!chatBubble || !isOwn) && !(message?.meta?.internal === true && message?.meta?.type === 'subagent') && !(message?.meta?.internal === true && message?.meta?.type === 'timer')}
+	{#if !compactPreview && (!chatBubble || !isOwn) && !isInternalMessage(message)}
 		<div class="shrink-0 me-2 {chatBubble ? 'mt-6' : 'hidden @lg:flex mt-0.5'}">
 			<!-- LICENSE covers this Open WebUI fallback logo.
 			Do not alter, remove, obscure, or replace it except as LICENSE permits:
@@ -183,15 +198,9 @@
 			</ProfilePreview>
 		</div>
 	{/if}
-	<div
-		class="flex-auto w-0 max-w-full {(message?.meta?.internal === true &&
-			message?.meta?.type === 'subagent') ||
-		(message?.meta?.internal === true && message?.meta?.type === 'timer')
-			? ''
-			: 'pl-1'}"
-	>
-		{#if !compactPreview && (!chatBubble || !isOwn) && !(message?.meta?.internal === true && message?.meta?.type === 'subagent') && !(message?.meta?.internal === true && message?.meta?.type === 'timer')}
-			<div class={chatBubble ? 'mb-1 ps-2 text-xs text-gray-400 dark:text-gray-500' : ''}>
+	<div class="flex-auto w-0 max-w-full {isInternalMessage(message) ? '' : 'pl-1'}">
+		{#if !compactPreview && (!chatBubble || !isOwn) && !isInternalMessage(message)}
+			<div class={chatBubble ? 'mb-1 ps-2 text-xs text-base-400 dark:text-base-500' : ''}>
 				{#if chatBubble}
 					{authorName}
 				{:else}
@@ -220,6 +229,7 @@
 								{#if file.type === 'image' || isRasterImageContentType(file?.content_type)}
 									<Image src={fileUrl} imageClassName=" max-h-96 rounded-lg" />
 								{:else}
+									<!-- A saved view of a chat has no tabs to open a file in -->
 									<FileItem
 										item={file}
 										url={file.url}
@@ -227,6 +237,7 @@
 										type={file.type}
 										size={file?.size}
 										small={true}
+										chatId={readOnly || compactPreview ? null : chatId}
 									/>
 								{/if}
 							</div>
@@ -236,11 +247,16 @@
 			{/if}
 
 			{#if edit === true}
-				<div class=" w-full bg-gray-50 dark:bg-gray-800 rounded-3xl px-5 py-3 mb-2">
+				<div
+					class=" w-full bg-base-50 dark:bg-base-800 rounded-3xl px-4 py-3 mb-2 {($settings?.highContrastMode ??
+					false)
+						? 'focus-within:outline focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-blue-500'
+						: ''}"
+				>
 					{#if (editedFiles ?? []).length > 0}
 						<div class="flex items-center flex-wrap gap-2 -mx-2 mb-1">
 							{#each editedFiles as file, fileIdx}
-								{#if file.type === 'image' || (file?.content_type ?? '').startsWith('image/')}
+								{#if file.type === 'image' || isRasterImageContentType(file?.content_type)}
 									{@const fileUrl =
 										file.url?.startsWith('data') || file.url?.startsWith('http')
 											? file.url
@@ -255,10 +271,11 @@
 										</div>
 										<div class=" absolute -top-1 -right-1">
 											<button
-												class=" bg-white text-black border border-white rounded-full {($settings?.highContrastMode ??
+												aria-label={$i18n.t('Remove file')}
+												class=" bg-base-0 text-base-1000 border border-base-0 rounded-full {($settings?.highContrastMode ??
 												false)
 													? ''
-													: 'group-hover:visible invisible transition'}"
+													: 'hover-reveal transition'}"
 												type="button"
 												on:click={() => {
 													editedFiles.splice(fileIdx, 1);
@@ -304,9 +321,10 @@
 
 					<div class="max-h-96 overflow-auto" bind:this={editScrollContainer}>
 						<textarea
+							aria-label={$i18n.t('Message')}
 							id="message-edit-{message.id}"
 							bind:this={messageEditTextAreaElement}
-							class=" bg-transparent outline-hidden w-full resize-none"
+							class=" bg-transparent outline-hidden focus-visible:outline-none! w-full resize-none text-[0.90625rem]"
 							bind:value={editedContent}
 							on:input={(e) => {
 								const messagesContainer = document.getElementById('messages-container');
@@ -334,23 +352,25 @@
 						/>
 					</div>
 
-					<div class=" mt-2 mb-1 flex justify-between text-sm font-medium">
+					<div class=" mt-2 -mx-1 flex justify-between text-sm font-normal">
 						<div>
-							<button
-								id="save-edit-message-button"
-								class="px-3.5 py-1.5 bg-gray-50 hover:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-700 border border-gray-100 dark:border-gray-700 text-gray-700 dark:text-gray-200 transition rounded-3xl"
-								on:click={() => {
-									editMessageConfirmHandler(false);
-								}}
-							>
-								{$i18n.t('Save')}
-							</button>
+							{#if isOwn && !readOnly}
+								<button
+									id="save-edit-message-button"
+									class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-100 px-2.5 text-xs font-normal text-base-800 transition hover:bg-base-100/70 disabled:opacity-60 dark:bg-base-850 dark:text-base-0 dark:hover:bg-base-850/60"
+									on:click={() => {
+										editMessageConfirmHandler(false);
+									}}
+								>
+									{$i18n.t('Save')}
+								</button>
+							{/if}
 						</div>
 
 						<div class="flex space-x-1.5">
 							<button
 								id="close-edit-message-button"
-								class="px-3.5 py-1.5 bg-white dark:bg-gray-900 hover:bg-gray-100 text-gray-800 dark:text-gray-100 transition rounded-3xl"
+								class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-normal text-base-600 transition hover:bg-base-100 hover:text-base-900 disabled:opacity-60 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0"
 								on:click={() => {
 									cancelEditMessage();
 								}}
@@ -360,7 +380,7 @@
 
 							<button
 								id="confirm-edit-message-button"
-								class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-gray-900 px-2.5 text-xs font-normal text-white transition hover:bg-black disabled:opacity-60 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white"
+								class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0"
 								on:click={() => {
 									editMessageConfirmHandler();
 								}}
@@ -370,6 +390,12 @@
 						</div>
 					</div>
 				</div>
+			{:else if isInternalMessage(message) && message.meta.type === 'timer'}
+				<TimerRow content={message.content} />
+			{:else if isInternalMessage(message) && message.meta.type === 'message'}
+				<ChatMessageRow content={message.content} />
+			{:else if isInternalMessage(message)}
+				<SubagentResultRow content={message.content} />
 			{:else if message.content !== ''}
 				<div class="w-full">
 					<div
@@ -377,21 +403,46 @@
 					>
 						<div
 							class="rounded-3xl {chatBubble
-								? `max-w-[90%] px-4 py-1.5  bg-gray-50 dark:bg-gray-850 ${
-										message.files ? 'rounded-tr-lg' : ''
+								? `max-w-[90%] px-4 py-1.5  bg-base-50 dark:bg-base-850 ${
+										message.files ? (isOwn ? 'rounded-se-lg' : 'rounded-ss-lg') : ''
 									}`
 								: ' w-full'}"
 						>
 							{#if message.content}
 								{#if $settings?.renderMarkdownInUserMessages ?? true}
-									<Markdown
-										id={`${chatId}-${message.id}`}
-										content={message.content}
-										{editCodeBlock}
-										{topPadding}
-									/>
+									<div
+										class="markdown-prose"
+										use:commentSurface={{
+											resource_type: 'chat',
+											resource_id: chatId,
+											target_type: 'chat_message',
+											target_id: message.id,
+											surface_id: 'content',
+											content_hash: contentHash(message.content ?? ''),
+											enabled: !!chatId
+										}}
+									>
+										<Markdown
+											id={`${chatId}-${message.id}`}
+											content={message.content}
+											{editCodeBlock}
+											{topPadding}
+										/>
+									</div>
 								{:else}
-									<div class="whitespace-pre-wrap" dir={$settings?.chatDirection ?? 'auto'}>
+									<div
+										class="whitespace-pre-wrap text-[0.90625rem]"
+										use:commentSurface={{
+											resource_type: 'chat',
+											resource_id: chatId,
+											target_type: 'chat_message',
+											target_id: message.id,
+											surface_id: 'content',
+											content_hash: contentHash(message.content ?? ''),
+											enabled: !!chatId
+										}}
+										dir={$settings?.chatDirection ?? 'auto'}
+									>
 										{message.content}
 									</div>
 								{/if}
@@ -401,15 +452,15 @@
 				</div>
 			{/if}
 
-			{#if edit !== true}
+			{#if edit !== true && !isInternalMessage(message)}
 				<div
-					class="flex items-center {chatBubble
+					class="buttons flex items-center {chatBubble
 						? isOwn
 							? 'justify-end'
 							: 'justify-start'
 						: 'items-center'}  {($settings?.highContrastMode ?? false)
-						? 'text-gray-600 dark:text-gray-500'
-						: 'text-gray-600/80 dark:text-gray-500/70'}"
+						? 'text-base-600 dark:text-base-500'
+						: 'text-base-600/80 dark:text-base-500/70'}"
 				>
 					{#if message.timestamp}
 						<Tooltip
@@ -421,7 +472,7 @@
 								datetime={new Date(message.timestamp * 1000).toISOString()}
 								class="{compactPreview ? '' : 'hover-reveal'} {chatBubble && isOwn
 									? 'mr-1'
-									: 'ml-1 shrink-0 whitespace-nowrap'} text-[0.6875rem] tabular-nums text-gray-400 dark:text-gray-600 select-none"
+									: 'ml-1 shrink-0 whitespace-nowrap'} text-[0.6875rem] tabular-nums text-base-400 dark:text-base-600 select-none"
 							>
 								{formatMessageTimestamp(message.timestamp * 1000, $i18n.language)}
 							</time>
@@ -432,32 +483,21 @@
 						{#if siblings.length > 1}
 							<div class="flex self-center" dir="ltr">
 								<button
-									class="self-center p-1 hover:bg-black/5 dark:hover:bg-white/5 dark:hover:text-white hover:text-black rounded-md transition"
+									aria-label={$i18n.t('Previous message')}
+									class="self-center inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 dark:hover:text-base-400 hover:text-base-600 rounded-md transition previous-message-button"
 									on:click={() => {
 										showPreviousMessage(message);
 									}}
 								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										stroke-width="2.5"
-										class="size-3.5"
-									>
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											d="M15.75 19.5 8.25 12l7.5-7.5"
-										/>
-									</svg>
+									<ChevronRightIcon className="size-4 rotate-180" />
 								</button>
 
 								{#if messageIndexEdit}
 									<div
-										class="text-sm flex justify-center font-semibold self-center dark:text-gray-100 min-w-fit"
+										class="text-sm flex justify-center font-normal self-center dark:text-base-500 min-w-fit"
 									>
 										<input
+											aria-label={$i18n.t('Message number')}
 											id="message-index-input-{message.id}"
 											type="number"
 											value={siblings.indexOf(message.id) + 1}
@@ -476,13 +516,13 @@
 													messageIndexEdit = false;
 												}
 											}}
-											class="bg-transparent font-semibold self-center dark:text-gray-100 min-w-fit outline-hidden"
+											class="bg-transparent font-normal self-center dark:text-base-500 min-w-fit outline-hidden"
 										/>/{siblings.length}
 									</div>
 								{:else}
 									<!-- svelte-ignore a11y-no-static-element-interactions -->
 									<div
-										class="text-sm tracking-widest font-semibold self-center dark:text-gray-100 min-w-fit"
+										class="text-sm tracking-widest font-normal self-center dark:text-base-500 min-w-fit"
 										on:dblclick={async () => {
 											messageIndexEdit = true;
 
@@ -499,25 +539,13 @@
 								{/if}
 
 								<button
-									class="self-center p-1 hover:bg-black/5 dark:hover:bg-white/5 dark:hover:text-white hover:text-black rounded-md transition"
+									aria-label={$i18n.t('Next message')}
+									class="self-center inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 dark:hover:text-base-400 hover:text-base-600 rounded-md transition next-message-button"
 									on:click={() => {
 										showNextMessage(message);
 									}}
 								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										stroke-width="2.5"
-										class="size-3.5"
-									>
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											d="m8.25 4.5 7.5 7.5-7.5 7.5"
-										/>
-									</svg>
+									<ChevronRightIcon className="size-4" />
 								</button>
 							</div>
 						{/if}
@@ -527,58 +555,57 @@
 							<button
 								class="{($settings?.highContrastMode ?? false)
 									? ''
-									: 'invisible group-hover:visible'} p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg dark:hover:text-white hover:text-black transition edit-user-message-button"
+									: 'hover-reveal'} inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-lg dark:hover:text-base-400 hover:text-base-600 transition edit-user-message-button"
+								aria-label={$i18n.t('Edit')}
+								bind:this={editButtonElement}
 								on:click={() => {
 									editMessageHandler();
 								}}
 							>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									fill="none"
-									viewBox="0 0 24 24"
-									stroke-width="2.3"
-									stroke="currentColor"
-									class="w-4 h-4"
-								>
-									<path
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125"
-									/>
-								</svg>
+								<EditPencilIcon />
 							</button>
 						</Tooltip>
 					{/if}
 
-					{#if message?.content}
+					{#if !compactPreview && message?.content}
 						<Tooltip content={$i18n.t('Copy')} placement="bottom">
 							<button
 								class="{($settings?.highContrastMode ?? false)
 									? ''
-									: 'invisible group-hover:visible'} p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg dark:hover:text-white hover:text-black transition"
+									: 'hover-reveal'} inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-lg dark:hover:text-base-400 hover:text-base-600 transition"
+								aria-label={$i18n.t('Copy')}
 								on:click={() => {
 									copyToClipboard(message.content);
 								}}
 							>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									fill="none"
-									viewBox="0 0 24 24"
-									stroke-width="2.3"
-									stroke="currentColor"
-									class="w-4 h-4"
-								>
-									<path
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184"
-									/>
-								</svg>
+								<CopyIcon />
 							</button>
 						</Tooltip>
 					{/if}
 
-				<!-- (i) button: shows pseudonymized prompt and/or query expansion variants -->
+					{#if $_user?.role === 'admin' || ($_user?.permissions?.chat?.delete_message ?? false)}
+						{#if !compactPreview && !readOnly && allowDelete && (!isFirstMessage || siblings.length > 1)}
+							<Tooltip content={$i18n.t('Delete')} placement="bottom">
+								<button
+									aria-label={$i18n.t('Delete')}
+									class="{($settings?.highContrastMode ?? false)
+										? ''
+										: 'hover-reveal'} inline-flex size-7 shrink-0 items-center justify-center p-1.5 rounded-lg dark:hover:text-base-400 hover:text-base-600 transition"
+									on:click={(e) => {
+										if (e.shiftKey) {
+											deleteMessageHandler();
+										} else {
+											showDeleteConfirm = true;
+										}
+									}}
+								>
+									<TrashIcon />
+								</button>
+							</Tooltip>
+						{/if}
+					{/if}
+
+				<!-- garnet: (i) button — shows pseudonymized prompt and/or query expansion -->
 				{#if message.pseudonymized_prompt || (message.query_variants && message.query_variants.length > 0)}
 					<Tooltip
 						content={garnetTooltipHtml}
@@ -625,70 +652,25 @@
 					</div>
 				{/if}
 
-				{#if $_user?.role === 'admin' || ($_user?.permissions?.chat?.delete_message ?? false)}
-					{#if !readOnly && (!isFirstMessage || siblings.length > 1)}
-							<Tooltip content={$i18n.t('Delete')} placement="bottom">
-								<button
-									class="{($settings?.highContrastMode ?? false)
-										? ''
-										: 'invisible group-hover:visible'} p-1 rounded-sm dark:hover:text-white hover:text-black transition"
-									on:click={(e) => {
-										if (e.shiftKey) {
-											deleteMessageHandler();
-										} else {
-											showDeleteConfirm = true;
-										}
-									}}
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke-width="2"
-										stroke="currentColor"
-										class="w-4 h-4"
-									>
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
-										/>
-									</svg>
-								</button>
-							</Tooltip>
-						{/if}
-					{/if}
-
 					{#if !compactPreview && chatBubble && isOwn}
 						{#if siblings.length > 1}
 							<div class="flex self-center" dir="ltr">
 								<button
-									class="self-center p-1 hover:bg-black/5 dark:hover:bg-white/5 dark:hover:text-white hover:text-black rounded-md transition"
+									aria-label={$i18n.t('Previous message')}
+									class="self-center inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 dark:hover:text-base-400 hover:text-base-600 rounded-md transition previous-message-button"
 									on:click={() => {
 										showPreviousMessage(message);
 									}}
 								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										stroke-width="2.5"
-										class="size-3.5"
-									>
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											d="M15.75 19.5 8.25 12l7.5-7.5"
-										/>
-									</svg>
+									<ChevronRightIcon className="size-4 rotate-180" />
 								</button>
 
 								{#if messageIndexEdit}
 									<div
-										class="text-sm flex justify-center font-semibold self-center dark:text-gray-100 min-w-fit"
+										class="text-sm flex justify-center font-normal self-center dark:text-base-500 min-w-fit"
 									>
 										<input
+											aria-label={$i18n.t('Message number')}
 											id="message-index-input-{message.id}"
 											type="number"
 											value={siblings.indexOf(message.id) + 1}
@@ -707,13 +689,13 @@
 													messageIndexEdit = false;
 												}
 											}}
-											class="bg-transparent font-semibold self-center dark:text-gray-100 min-w-fit outline-hidden"
+											class="bg-transparent font-normal self-center dark:text-base-500 min-w-fit outline-hidden"
 										/>/{siblings.length}
 									</div>
 								{:else}
 									<!-- svelte-ignore a11y-no-static-element-interactions -->
 									<div
-										class="text-sm tracking-widest font-semibold self-center dark:text-gray-100 min-w-fit"
+										class="text-sm tracking-widest font-normal self-center dark:text-base-500 min-w-fit"
 										on:dblclick={async () => {
 											messageIndexEdit = true;
 
@@ -730,25 +712,13 @@
 								{/if}
 
 								<button
-									class="self-center p-1 hover:bg-black/5 dark:hover:bg-white/5 dark:hover:text-white hover:text-black rounded-md transition"
+									aria-label={$i18n.t('Next message')}
+									class="self-center inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-base-1000/5 dark:hover:bg-base-0/5 dark:hover:text-base-400 hover:text-base-600 rounded-md transition next-message-button"
 									on:click={() => {
 										showNextMessage(message);
 									}}
 								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										stroke-width="2.5"
-										class="size-3.5"
-									>
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											d="m8.25 4.5 7.5 7.5-7.5 7.5"
-										/>
-									</svg>
+									<ChevronRightIcon className="size-4" />
 								</button>
 							</div>
 						{/if}
