@@ -4440,7 +4440,7 @@
 		// Shows colored entity-type labels sweeping across the prompt before send,
 		// so the user visually sees what Garnet detected. Speed from screeningSpeed slider.
 		try {
-			const _selectedModel = $models.find((m) => m.id === selectedModels[0]);
+			const _selectedModel = ($models ?? []).find((m) => m.id === selectedModels[0]);
 			const _isOllama = _selectedModel?.owned_by === 'ollama';
 			if ($privacyProxy && !_isOllama && typeof inputContent === 'string' && inputContent) {
 				const entities = await analyzeMessageEntities(localStorage.token, inputContent);

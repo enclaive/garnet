@@ -199,7 +199,7 @@
 
 	let selectedModelIds = [];
 	$: selectedModelIds = atSelectedModel !== undefined ? [atSelectedModel.id] : selectedModels;
-	$: _activeModel = $models.find((m) => m.id === selectedModels[0]);
+	$: _activeModel = ($models ?? []).find((m) => m.id === selectedModels[0]);
 	$: forcedPrivacy =
 		_activeModel?.owned_by === 'ollama' ||
 		_activeModel?.info?.meta?.capabilities?.privacy_enforce === true;

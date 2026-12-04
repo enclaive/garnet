@@ -125,7 +125,7 @@ Based on the user's instruction, update and enhance the existing notes or select
 			return;
 		}
 
-		const model = $models.find((model) => model.id === selectedModelId);
+		const model = ($models ?? []).find((model) => model.id === selectedModelId);
 		if (!model) {
 			selectedModelId = '';
 			return;
