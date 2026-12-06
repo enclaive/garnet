@@ -232,6 +232,11 @@ def detect_entities(text: str, language: str = None, enabled_types=None) -> list
         except Exception:
             pass
 
+    # framing 5 — pipe-stripped text: "| Maria Huber |" → " Maria Huber "
+    # Handles markdown table cells. | → space preserves length → 1:1 offset mapping.
+    if '|' in original_text:
+        _run_gliner(original_text.replace('|', ' '))
+
     email_matches = list(EMAIL_REGEX.finditer(original_text))
     phone_matches = list(PHONE_REGEX.finditer(original_text))
     all_matches = sorted(email_matches + phone_matches, key=lambda x: x.start())
@@ -343,6 +348,10 @@ _JSON_FRAG_RE = re.compile(
 )
 
 
+_NER_PRIME = "Name: "
+_NER_PRIME_LEN = len(_NER_PRIME)
+
+
 def _walk_json(node, session_id: str, store: dict, enabled_types=None):
     """Recursively pseudonymize string leaves; keys, UUIDs, non-strings pass through."""
     if isinstance(node, dict):
@@ -352,6 +361,16 @@ def _walk_json(node, session_id: str, store: dict, enabled_types=None):
     if isinstance(node, str):
         if UUID_RE.match(node):
             return node
+        # Short values (1-4 words, no newlines) use a priming prefix to boost GLiNER
+        # confidence for isolated names like "Tom Fischer" that score < 0.4 alone.
+        words = node.split()
+        if 1 <= len(words) <= 4 and '\n' not in node:
+            primed = _NER_PRIME + node
+            result = _pseudonymize_flat(primed, session_id, store, enabled_types)
+            if result.startswith(_NER_PRIME):
+                return result[_NER_PRIME_LEN:]
+            # prefix got consumed by NER (edge case); retry without prefix
+            return _pseudonymize_flat(node, session_id, store, enabled_types)
         return _pseudonymize_flat(node, session_id, store, enabled_types)
     return node
 
