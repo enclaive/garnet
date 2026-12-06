@@ -832,28 +832,7 @@ async def proxy(request: Request, path: str):
 
             log_to_user(len(session_mapping), 0.0, time.perf_counter() - t0)
             log_sep()
-
-            # Return SSE so Open WebUI passes it through (preserving pseudonymized_prompt).
-            # ORJSONResponse was stripped by OWU's SSE conversion layer.
-            _meta = orjson.dumps({
-                "pseudonymized_prompt": result["pseudonymized_prompt"],
-                "file_entity_count": file_entity_count,
-                "query_variants": variants or [],
-            }).decode()
-            _chunk = orjson.dumps({
-                "id": f"chatcmpl-{uuid.uuid4().hex}",
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": model,
-                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-            }).decode()
-
-            async def _ollama_sse():
-                yield f"data: {_meta}\n\n"
-                yield f"data: {_chunk}\n\n"
-                yield "data: [DONE]\n\n"
-
-            return StreamingResponse(_ollama_sse(), media_type="text/event-stream")
+            return ORJSONResponse(content=result)
 
         except Exception as e:
             log_error(f"Ollama depseudo failed: {e} | raw={response.content[:200]}")
