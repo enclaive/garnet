@@ -336,62 +336,72 @@ def detect_entities(text: str, language: str = None, enabled_types=None) -> list
     return sorted(filtered, key=lambda x: x["start"])
 
 
-# Matches top-level JSON objects/arrays embedded in prose text.
-# Handles one level of nesting to catch common {"key": {"nested": "val"}} patterns
-# without a full recursive parser (which would be O(n²) on large docs).
-_JSON_FRAG_RE = re.compile(
-    r'(?s)('
-    r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}'   # object, one level of nested {}
-    r'|'
-    r'\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]'  # array, one level of nested []
-    r')'
-)
+_JSON_DECODER = json.JSONDecoder()
 
 
 _NER_PRIME = "Name: "
 _NER_PRIME_LEN = len(_NER_PRIME)
+# Keys that signal the value is a person name, regardless of GLiNER confidence.
+_NAME_KEY_RE = re.compile(r'\b(?:name|namen|person|lead|sender|recipient|owner|contact)\b', re.IGNORECASE)
+# Shape: 2-4 capital-initial words, second char lowercase (excludes abbreviations like AG, GmbH).
+_PERSON_SHAPE_RE = re.compile(
+    r'^[A-ZÄÖÜ][a-zäöüß][A-Za-zäöüÄÖÜß\-]*'
+    r'(?:\s+[A-ZÄÖÜ][a-zäöüß][A-Za-zäöüÄÖÜß\-]*){1,3}$'
+)
 
 
-def _walk_json(node, session_id: str, store: dict, enabled_types=None):
+def _walk_json(node, session_id: str, store: dict, enabled_types=None, parent_key: str = ""):
     """Recursively pseudonymize string leaves; keys, UUIDs, non-strings pass through."""
     if isinstance(node, dict):
-        return {k: _walk_json(v, session_id, store, enabled_types) for k, v in node.items()}
+        return {k: _walk_json(v, session_id, store, enabled_types, parent_key=k) for k, v in node.items()}
     if isinstance(node, list):
-        return [_walk_json(v, session_id, store, enabled_types) for v in node]
+        return [_walk_json(v, session_id, store, enabled_types, parent_key) for v in node]
     if isinstance(node, str):
         if UUID_RE.match(node):
             return node
-        # Short values (1-4 words, no newlines) use a priming prefix to boost GLiNER
-        # confidence for isolated names like "Tom Fischer" that score < 0.4 alone.
         words = node.split()
-        if 1 <= len(words) <= 4 and '\n' not in node:
+        is_short = 1 <= len(words) <= 4 and '\n' not in node
+        is_name_key = bool(_NAME_KEY_RE.search(parent_key))
+        if is_short:
             primed = _NER_PRIME + node
             result = _pseudonymize_flat(primed, session_id, store, enabled_types)
-            if result.startswith(_NER_PRIME):
-                return result[_NER_PRIME_LEN:]
-            # prefix got consumed by NER (edge case); retry without prefix
-            return _pseudonymize_flat(node, session_id, store, enabled_types)
+            result = result[_NER_PRIME_LEN:] if result.startswith(_NER_PRIME) else \
+                     _pseudonymize_flat(node, session_id, store, enabled_types)
+            # Key-aware fallback: if NER didn't fire but key says "name" and value looks
+            # like a person (2-4 capitalized words), force a PERSON token.
+            if result == node and is_name_key and _PERSON_SHAPE_RE.match(node):
+                if not enabled_types or "PERSON" in enabled_types:
+                    token = generate_token("PERSON", node)
+                    store.setdefault(session_id, {})[token] = node
+                    return token
+            return result
         return _pseudonymize_flat(node, session_id, store, enabled_types)
     return node
 
 
 def _pseudo_json_fragments(text: str, session_id: str, store: dict, enabled_types=None) -> str:
-    """Find embedded JSON objects/arrays in prose text and pseudonymize their string values.
+    """Find embedded JSON objects/arrays in prose text at any nesting depth.
 
-    Isolating each string value from JSON context (e.g. "Anna Schmidt" alone instead of
-    inside {"name": "Anna Schmidt"}) is what lets NER detect names that it misses in raw JSON.
+    Uses json.JSONDecoder.raw_decode() to find valid JSON starting at each { or [ char.
+    This correctly handles arbitrarily nested structures unlike the previous regex approach.
     """
-    def replace_frag(m: re.Match) -> str:
-        frag = m.group(0)
-        try:
-            obj = json.loads(frag)
-        except (ValueError, TypeError):
-            return frag
-        if not isinstance(obj, (dict, list)):
-            return frag
-        return json.dumps(_walk_json(obj, session_id, store, enabled_types), ensure_ascii=False)
-
-    return _JSON_FRAG_RE.sub(replace_frag, text)
+    result: list[str] = []
+    pos = 0
+    while pos < len(text):
+        c = text[pos]
+        if c in '{[':
+            try:
+                obj, end = _JSON_DECODER.raw_decode(text, pos)
+                if isinstance(obj, (dict, list)):
+                    result.append(json.dumps(_walk_json(obj, session_id, store, enabled_types),
+                                             ensure_ascii=False))
+                    pos = end
+                    continue
+            except (ValueError, json.JSONDecodeError):
+                pass
+        result.append(c)
+        pos += 1
+    return ''.join(result)
 
 
 def pseudonymize(text: str, session_id: str, store: dict, enabled_types=None) -> str:
