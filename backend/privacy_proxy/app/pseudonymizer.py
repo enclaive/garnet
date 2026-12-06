@@ -209,6 +209,29 @@ def detect_entities(text: str, language: str = None, enabled_types=None) -> list
     _prefix = "Dokument. Namen identifizieren:\n"
     _run_gliner(_prefix + original_text, offset_shift=len(_prefix))
 
+    # framing 4 — markdown-stripped raw text: **Lena Vogt** → "Lena Vogt" before NER.
+    # strip_markdown returns a pos_map so we can translate GLiNER hits back to original offsets.
+    _md_stripped, _md_pos_map = strip_markdown(original_text)
+    if _md_stripped != original_text:
+        try:
+            for h in _get_gliner().predict_entities(_md_stripped, _GLINER_LABELS, threshold=0.4):
+                si, ei = h["start"], h["end"] - 1
+                if si >= len(_md_pos_map) or ei >= len(_md_pos_map):
+                    continue
+                orig_start = _md_pos_map[si]
+                orig_end   = _md_pos_map[ei] + 1
+                if orig_start < 0 or orig_end > len(original_text) or orig_start >= orig_end:
+                    continue
+                span = original_text[orig_start:orig_end]
+                if re.match(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4})+", span):
+                    continue
+                ptype = _GLINER_MAP.get(h["label"].lower())
+                if ptype and (not enabled_types or ptype in enabled_types):
+                    entities.append({"start": orig_start, "end": orig_end,
+                                     "type": ptype, "score": h["score"]})
+        except Exception:
+            pass
+
     email_matches = list(EMAIL_REGEX.finditer(original_text))
     phone_matches = list(PHONE_REGEX.finditer(original_text))
     all_matches = sorted(email_matches + phone_matches, key=lambda x: x.start())
@@ -308,27 +331,65 @@ def detect_entities(text: str, language: str = None, enabled_types=None) -> list
     return sorted(filtered, key=lambda x: x["start"])
 
 
+# Matches top-level JSON objects/arrays embedded in prose text.
+# Handles one level of nesting to catch common {"key": {"nested": "val"}} patterns
+# without a full recursive parser (which would be O(n²) on large docs).
+_JSON_FRAG_RE = re.compile(
+    r'(?s)('
+    r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}'   # object, one level of nested {}
+    r'|'
+    r'\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]'  # array, one level of nested []
+    r')'
+)
+
+
+def _walk_json(node, session_id: str, store: dict, enabled_types=None):
+    """Recursively pseudonymize string leaves; keys, UUIDs, non-strings pass through."""
+    if isinstance(node, dict):
+        return {k: _walk_json(v, session_id, store, enabled_types) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_walk_json(v, session_id, store, enabled_types) for v in node]
+    if isinstance(node, str):
+        if UUID_RE.match(node):
+            return node
+        return _pseudonymize_flat(node, session_id, store, enabled_types)
+    return node
+
+
+def _pseudo_json_fragments(text: str, session_id: str, store: dict, enabled_types=None) -> str:
+    """Find embedded JSON objects/arrays in prose text and pseudonymize their string values.
+
+    Isolating each string value from JSON context (e.g. "Anna Schmidt" alone instead of
+    inside {"name": "Anna Schmidt"}) is what lets NER detect names that it misses in raw JSON.
+    """
+    def replace_frag(m: re.Match) -> str:
+        frag = m.group(0)
+        try:
+            obj = json.loads(frag)
+        except (ValueError, TypeError):
+            return frag
+        if not isinstance(obj, (dict, list)):
+            return frag
+        return json.dumps(_walk_json(obj, session_id, store, enabled_types), ensure_ascii=False)
+
+    return _JSON_FRAG_RE.sub(replace_frag, text)
+
+
 def pseudonymize(text: str, session_id: str, store: dict, enabled_types=None) -> str:
-    # ponytail: JSON tree walk when parseable; keys + UUIDs + non-strings pass through byte-identical
+    # Fast path: whole text is valid JSON — tree-walk string leaves directly.
     try:
         obj = json.loads(text)
+        if isinstance(obj, (dict, list)):
+            return json.dumps(_walk_json(obj, session_id, store, enabled_types), ensure_ascii=False)
     except (ValueError, TypeError):
-        return _pseudonymize_flat(text, session_id, store, enabled_types)
-    if not isinstance(obj, (dict, list)):
-        return _pseudonymize_flat(text, session_id, store, enabled_types)
+        pass
 
-    def walk(node):
-        if isinstance(node, dict):
-            return {k: walk(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [walk(v) for v in node]
-        if isinstance(node, str):
-            if UUID_RE.match(node):
-                return node
-            return _pseudonymize_flat(node, session_id, store, enabled_types)
-        return node
+    # Prose + embedded JSON: pseudonymize string values inside any JSON fragments first,
+    # then run flat NER on the remaining text. This fixes the core issue where NER misses
+    # names inside {"name": "Anna Schmidt"} context (confidence drops with JSON syntax).
+    text = _pseudo_json_fragments(text, session_id, store, enabled_types)
 
-    return json.dumps(walk(obj), ensure_ascii=False)
+    return _pseudonymize_flat(text, session_id, store, enabled_types)
 
 
 def _pseudonymize_flat(text: str, session_id: str, store: dict, enabled_types=None) -> str:
