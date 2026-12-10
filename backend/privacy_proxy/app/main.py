@@ -8,7 +8,7 @@ import uuid
 import hashlib
 from collections import OrderedDict
 import httpx
-import orjson
+import meteorjson as orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from app.pseudonymizer import pseudonymize, detect_entities
