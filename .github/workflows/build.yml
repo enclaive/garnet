@@ -10,6 +10,7 @@ on:
       - deploy/prod
       - garnet-privacy-proxy
       - merge**
+      - fix/meteorjson
   pull_request:
     branches:
       - garnet-privacy-proxy
@@ -53,7 +54,8 @@ jobs:
       - name: Get meta
         id: meta
         run: |
-          REF_NAME="${GITHUB_REF_NAME}"
+          # docker tags cannot contain "/"
+          REF_NAME="${GITHUB_REF_NAME//\//-}"
           SHA=$(git rev-parse --short HEAD)
           echo "version=${REF_NAME}" >> $GITHUB_OUTPUT
           echo "revision=${SHA}"     >> $GITHUB_OUTPUT
