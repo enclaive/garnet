@@ -134,6 +134,13 @@ jobs:
             ${{ steps.build-proxy.outputs.digest }}
           rm /tmp/cosign.key
 
+      - name: Upload SBOM proxy
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: sbom-proxy
+          path: /tmp/sbom-proxy.spdx.json
+          if-no-files-found: error
+
       - name: Attest provenance proxy
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
@@ -235,6 +242,13 @@ jobs:
             --predicate /tmp/sbom-webui.spdx.json \
             ${{ steps.build-webui.outputs.digest }}
           rm /tmp/cosign.key
+
+      - name: Upload SBOM webui
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: sbom-webui
+          path: /tmp/sbom-webui.spdx.json
+          if-no-files-found: error
 
       - name: Attest provenance webui
         run: |
