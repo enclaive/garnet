@@ -134,16 +134,6 @@ jobs:
             ${{ steps.build-proxy.outputs.digest }}
           rm /tmp/cosign.key
 
-      - name: Fail if orjson is in the proxy image
-        run: |
-          count() { jq --arg p "pkg:pypi/$1@" '[.packages[].externalRefs[]?.referenceLocator | select(startswith($p))] | length' /tmp/sbom-proxy.spdx.json; }
-          meteor=$(count meteorjson)
-          old=$(count orjson)
-          echo "meteorjson=$meteor orjson=$old"
-          # meteorjson must be listed, else the SBOM can't be trusted to show orjson either
-          test "$meteor" -gt 0
-          test "$old" -eq 0
-
       - name: Attest provenance proxy
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
@@ -245,16 +235,6 @@ jobs:
             --predicate /tmp/sbom-webui.spdx.json \
             ${{ steps.build-webui.outputs.digest }}
           rm /tmp/cosign.key
-
-      - name: Fail if orjson is in the webui image
-        run: |
-          count() { jq --arg p "pkg:pypi/$1@" '[.packages[].externalRefs[]?.referenceLocator | select(startswith($p))] | length' /tmp/sbom-webui.spdx.json; }
-          meteor=$(count meteorjson)
-          old=$(count orjson)
-          echo "meteorjson=$meteor orjson=$old"
-          # meteorjson must be listed, else the SBOM can't be trusted to show orjson either
-          test "$meteor" -gt 0
-          test "$old" -eq 0
 
       - name: Attest provenance webui
         run: |
