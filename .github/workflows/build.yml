@@ -10,7 +10,6 @@ on:
       - deploy/prod
       - garnet-privacy-proxy
       - merge**
-      - fix/meteorjson
   pull_request:
     branches:
       - garnet-privacy-proxy
@@ -135,6 +134,16 @@ jobs:
             ${{ steps.build-proxy.outputs.digest }}
           rm /tmp/cosign.key
 
+      - name: Fail if orjson is in the proxy image
+        run: |
+          count() { jq --arg p "pkg:pypi/$1@" '[.packages[].externalRefs[]?.referenceLocator | select(startswith($p))] | length' /tmp/sbom-proxy.spdx.json; }
+          meteor=$(count meteorjson)
+          old=$(count orjson)
+          echo "meteorjson=$meteor orjson=$old"
+          # meteorjson must be listed, else the SBOM can't be trusted to show orjson either
+          test "$meteor" -gt 0
+          test "$old" -eq 0
+
       - name: Attest provenance proxy
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
@@ -237,6 +246,16 @@ jobs:
             ${{ steps.build-webui.outputs.digest }}
           rm /tmp/cosign.key
 
+      - name: Fail if orjson is in the webui image
+        run: |
+          count() { jq --arg p "pkg:pypi/$1@" '[.packages[].externalRefs[]?.referenceLocator | select(startswith($p))] | length' /tmp/sbom-webui.spdx.json; }
+          meteor=$(count meteorjson)
+          old=$(count orjson)
+          echo "meteorjson=$meteor orjson=$old"
+          # meteorjson must be listed, else the SBOM can't be trusted to show orjson either
+          test "$meteor" -gt 0
+          test "$old" -eq 0
+
       - name: Attest provenance webui
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
@@ -261,11 +280,14 @@ jobs:
           rm /tmp/cosign.key
 
   trivy:
-    needs: [get-meta, build-proxy]
+    needs: [get-meta, build-proxy, build-webui]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
       - name: Login to Harbor
         run: |
           echo "${{ secrets.HARBOR_PASSWORD }}" | docker login harbor.enclaive.cloud \
@@ -282,3 +304,14 @@ jobs:
             --scanners vuln \
             --timeout 20m \
             harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.revision }}
+
+      - name: Trivy image scan (webui)
+        if: always()
+        run: |
+          trivy image \
+            --exit-code 1 \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            --scanners vuln \
+            --timeout 20m \
+            harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.revision }}
