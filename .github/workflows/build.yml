@@ -37,7 +37,14 @@ jobs:
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
             | tar -xz -C /usr/local/bin gitleaks
-          gitleaks detect --source . --log-opts="origin/main..HEAD" --redact --exit-code 1
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}..HEAD"
+          else
+            RANGE="origin/main..HEAD"
+          fi
+          # empty range (e.g. tag on a commit already in main) -> scan the tip commit instead
+          [ "$(git rev-list --count $RANGE)" -gt 0 ] || RANGE="-n 1"
+          gitleaks detect --source . --log-opts="$RANGE" --redact --exit-code 1
 
   get-meta:
     needs: security-scan
@@ -87,29 +94,51 @@ jobs:
           echo "${{ secrets.HARBOR_PASSWORD }}" | docker login harbor.enclaive.cloud \
             -u "${{ secrets.HARBOR_USERNAME }}" --password-stdin
 
-      - name: Build and push proxy image
-        id: build-proxy
+      - name: Build proxy image 
+        env:
+          # PRs read the cache but never write it
+          CACHE_TO: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/privacy-proxy:cache,mode=max' || '' }}
         run: |
-          DIGEST=$(docker buildx build \
+          docker buildx build \
             -f backend/privacy_proxy/Dockerfile \
             --build-arg PRODUCT_VERSION=${{ needs.get-meta.outputs.version }} \
             --build-arg PRODUCT_REVISION=${{ needs.get-meta.outputs.revision }} \
             --cache-from type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/privacy-proxy:cache \
-            --cache-to   type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/privacy-proxy:cache,mode=max \
+            ${CACHE_TO:+--cache-to $CACHE_TO} \
             --tag harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.tag }} \
             --tag harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.version }} \
             --tag harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.revision }} \
             --tag harbor.enclaive.cloud/garnetdemo/privacy-proxy:gh-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.run_number }} \
-            --push \
-            --metadata-file /tmp/proxy-meta.json \
-            backend/privacy_proxy/ && \
-          cat /tmp/proxy-meta.json | python3 -c "import sys,json; print(json.load(sys.stdin)['containerimage.digest'])")
-          echo "digest=harbor.enclaive.cloud/garnetdemo/privacy-proxy@${DIGEST}" >> $GITHUB_OUTPUT
+            --load \
+            backend/privacy_proxy/
+
+      - name: Trivy scan proxy image
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh \
+            | sh -s -- -b /usr/local/bin v0.77.0
+          trivy image \
+            --exit-code 1 \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            --scanners vuln \
+            --timeout 20m \
+            harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.revision }}
+
+      - name: Push proxy image
+        if: github.event_name != 'pull_request'
+        id: build-proxy
+        run: |
+          docker push --all-tags harbor.enclaive.cloud/garnetdemo/privacy-proxy
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' \
+            harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.revision }})
+          echo "digest=${DIGEST}" >> $GITHUB_OUTPUT
 
       - name: Install cosign
+        if: github.event_name != 'pull_request'
         uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22
 
       - name: Sign proxy image
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
           chmod 600 /tmp/cosign.key
@@ -118,11 +147,13 @@ jobs:
           rm /tmp/cosign.key
 
       - name: Install Syft
+        if: github.event_name != 'pull_request'
         run: |
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
-            | sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/v1.58.0/install.sh \
+            | sh -s -- -b /usr/local/bin v1.58.0
 
       - name: Generate SBOM + attest proxy
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
           chmod 600 /tmp/cosign.key
@@ -135,6 +166,7 @@ jobs:
           rm /tmp/cosign.key
 
       - name: Upload SBOM proxy
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sbom-proxy
@@ -142,6 +174,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attest provenance proxy
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
           chmod 600 /tmp/cosign.key
@@ -196,28 +229,50 @@ jobs:
           echo "${{ secrets.HARBOR_PASSWORD }}" | docker login harbor.enclaive.cloud \
             -u "${{ secrets.HARBOR_USERNAME }}" --password-stdin
 
-      - name: Build and push webui image
-        id: build-webui
+      - name: Build webui image (local, not pushed yet)
+        env:
+          # PRs read the cache but never write it
+          CACHE_TO: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/garnet-webui:cache,mode=max' || '' }}
         run: |
-          DIGEST=$(docker buildx build \
+          docker buildx build \
             --build-arg PRODUCT_VERSION=${{ needs.get-meta.outputs.version }} \
             --build-arg PRODUCT_REVISION=${{ needs.get-meta.outputs.revision }} \
             --cache-from type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/garnet-webui:cache \
-            --cache-to   type=registry,ref=harbor.enclaive.cloud/garnetdemo/cache/garnet-webui:cache,mode=max \
+            ${CACHE_TO:+--cache-to $CACHE_TO} \
             --tag harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.tag }} \
             --tag harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.version }} \
             --tag harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.revision }} \
             --tag harbor.enclaive.cloud/garnetdemo/garnet-webui:gh-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.run_number }} \
-            --push \
-            --metadata-file /tmp/webui-meta.json \
-            . && \
-          cat /tmp/webui-meta.json | python3 -c "import sys,json; print(json.load(sys.stdin)['containerimage.digest'])")
-          echo "digest=harbor.enclaive.cloud/garnetdemo/garnet-webui@${DIGEST}" >> $GITHUB_OUTPUT
+            --load \
+            .
+
+      - name: Trivy scan webui image
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh \
+            | sh -s -- -b /usr/local/bin v0.77.0
+          trivy image \
+            --exit-code 1 \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            --scanners vuln \
+            --timeout 20m \
+            harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.revision }}
+
+      - name: Push webui image
+        if: github.event_name != 'pull_request'
+        id: build-webui
+        run: |
+          docker push --all-tags harbor.enclaive.cloud/garnetdemo/garnet-webui
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' \
+            harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.revision }})
+          echo "digest=${DIGEST}" >> $GITHUB_OUTPUT
 
       - name: Install cosign
+        if: github.event_name != 'pull_request'
         uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22
 
       - name: Sign webui image
+        if: github.event_name != 'pull_request'
         run: |
           sleep 10
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
@@ -227,11 +282,13 @@ jobs:
           rm /tmp/cosign.key
 
       - name: Install Syft
+        if: github.event_name != 'pull_request'
         run: |
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
-            | sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/v1.58.0/install.sh \
+            | sh -s -- -b /usr/local/bin v1.58.0
 
       - name: Generate SBOM + attest webui
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
           chmod 600 /tmp/cosign.key
@@ -244,6 +301,7 @@ jobs:
           rm /tmp/cosign.key
 
       - name: Upload SBOM webui
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sbom-webui
@@ -251,6 +309,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attest provenance webui
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.COSIGN_PRIVATE_KEY }}" > /tmp/cosign.key
           chmod 600 /tmp/cosign.key
@@ -272,40 +331,3 @@ jobs:
             --predicate /tmp/provenance-webui.json \
             ${{ steps.build-webui.outputs.digest }}
           rm /tmp/cosign.key
-
-  trivy:
-    needs: [get-meta, build-proxy, build-webui]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
-
-      - name: Login to Harbor
-        run: |
-          echo "${{ secrets.HARBOR_PASSWORD }}" | docker login harbor.enclaive.cloud \
-            -u "${{ secrets.HARBOR_USERNAME }}" --password-stdin
-
-      - name: Trivy image scan
-        run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b /usr/local/bin
-          trivy image \
-            --exit-code 1 \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --scanners vuln \
-            --timeout 20m \
-            harbor.enclaive.cloud/garnetdemo/privacy-proxy:${{ needs.get-meta.outputs.revision }}
-
-      - name: Trivy image scan (webui)
-        if: always()
-        run: |
-          trivy image \
-            --exit-code 1 \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --scanners vuln \
-            --timeout 20m \
-            harbor.enclaive.cloud/garnetdemo/garnet-webui:${{ needs.get-meta.outputs.revision }}
